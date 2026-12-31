@@ -6,6 +6,7 @@ const crypto = require('node:crypto');
 const cp = require('node:child_process');
 const os = require('node:os');
 const ORIGINAL='5447289b0b1e1ea7bcf332ab31285f49d2f413850527415db6d86382e43cfb7b';
+const LEGACY='e528356eed74d34bd60d77bc1530777238e0eeb572a332344afa37009584cf74';
 const RENDERER='dist/assets/index-BiX5_ZCP.js';
 const MAIN='dist-electron/main.js';
 const sha = b => crypto.createHash('sha256').update(b).digest('hex');
@@ -72,7 +73,25 @@ function rewrite(original){
  renderer=change(renderer,'alt:"Close Button"','alt:"关闭按钮"');
  renderer=change(renderer,'alt:"loading spinner"','alt:"正在加载"');
  renderer=change(renderer,'zh:Wk},lng:"en"','zh:Wk},lng:"zh"');
- renderer=change(renderer,'Wk={translation:Xk}','Wk={translation:{...Xk,Email:"电子邮箱","Establishing connection":"正在建立连接","Back":"返回"}}');
+ // v0.2.0: override only local Chinese translations and explicit UI presentation fields.
+ const zhOverrides={Email:'电子邮箱','Establishing connection':'正在建立连接',Back:'返回',
+   'Already have an account?':'已有账号？','Confirm and Create account':'确认并创建账号',
+   'Confirm your email address':'确认电子邮箱地址','Create an Account':'创建账号',
+   'Create an account to convert and send books to other platforms, save to favorites and booklists, and more':'创建账号后，你可以转换并发送图书至其他平台、收藏图书、创建书单等。',
+   'Don’t have an account?':'还没有账号？',
+   'Enter the code we sent to your email <b>%s</b>':'请输入发送至电子邮箱 <1>{{email}}</1> 的验证码',
+   'Resend code':'重新发送验证码','Restore access to your account':'找回账号','Restore Access':'找回账号',
+   'By registering, you agree to our %sTerms of Service%s':'注册即表示你同意我们的 <1>{{TOS}}</1>'};
+ const overrides=Object.entries(zhOverrides).map(([k,v])=>JSON.stringify(k)+':'+JSON.stringify(v)).join(',');
+ renderer=change(renderer,'Wk={translation:Xk}','Wk={translation:{...Xk,'+overrides+'}}');
+ for(const [from,to] of [
+   ['buttonLabel:"Confirm and Create account"','buttonLabel:"确认并创建账号"'],
+   ['buttonLabel:"Log In"','buttonLabel:"登录"'],
+   ['"aria-label":"Please enter OTP character ".concat(X+1)','"aria-label":"请输入验证码第 ".concat(X+1," 位")'],
+   ['alt:"Image"','alt:"图片"'],
+   ['children:"(Opened)"','children:"（已打开）"'],
+   ['UO={label:"Tooltip"','UO={label:"提示"']
+ ]) renderer=change(renderer,from,to);
  let main=content(a,MAIN).toString('utf8');
  for(const [k,v] of Object.entries({'Library':'图书库','Edit':'编辑','Navigation':'导航'}))main=change(main,"label: '"+k+"'","label: '"+v+"'");
  for(const [k,v] of Object.entries({'Help':'帮助','Go back':'返回','Jump forward':'前进','Refresh':'刷新','Open Loading Window':'打开加载窗口'}))main=change(main,'label: '+JSON.stringify(k),'label: '+JSON.stringify(v));
@@ -149,25 +168,29 @@ function run(){
  if(mode==='status'){console.log('Current SHA256:',sha(fs.readFileSync(archive)));console.log('Backup exists:',fs.existsSync(backup));return;}
  ensureClosed();
  if(mode==='install'){
-   const source=fs.readFileSync(archive);
-   if(sha(source)!==ORIGINAL)throw Error('The installed archive is not the exact original version; no changes made.');
+   const installed=fs.readFileSync(archive), installedHash=sha(installed);
    if(fs.existsSync(backup)&&sha(fs.readFileSync(backup))!==ORIGINAL)throw Error('Existing backup is not the expected original; no changes made.');
+   const source=installedHash===ORIGINAL?installed:fs.existsSync(backup)?fs.readFileSync(backup):null;
+   if(!source||sha(source)!==ORIGINAL)throw Error('No verified original archive available; no changes made.');
    const result=rewrite(source);
+   if(installedHash===sha(result)){console.log('v0.2.0 already installed. No changes made.');return;}
+   if(![ORIGINAL,LEGACY].includes(installedHash))throw Error('Unknown or updated installed archive; no changes made.');
    if(!fs.existsSync(backup))fs.copyFileSync(archive,backup,fs.constants.COPYFILE_EXCL);
    if(sha(fs.readFileSync(backup))!==ORIGINAL)throw Error('Backup verification failed.');
    const tmp=archive+'.zh-new';fs.writeFileSync(tmp,result,{flag:'wx'});
    if(sha(fs.readFileSync(tmp))!==sha(result))throw Error('Temporary file verification failed.');
    try{fs.renameSync(tmp,archive);}catch(e){fs.unlinkSync(tmp);throw e;}
-   console.log('Installed. Verified original backup:',backup);return;
+   console.log('Installed v0.2.0. Verified original backup:',backup);return;
  }
  if(!fs.existsSync(backup))throw Error('No original backup found; no changes made.');
  const source=fs.readFileSync(backup);if(sha(source)!==ORIGINAL)throw Error('Backup hash mismatch.');
  const expected=rewrite(source);
- if(sha(fs.readFileSync(archive))!==sha(expected))throw Error('Current app is not this patch (possibly updated); refusing to replace it.');
+ if(![LEGACY,sha(expected)].includes(sha(fs.readFileSync(archive))))throw Error('Current app is not this patch (possibly updated); refusing to replace it.');
  const tmp=archive+'.zh-restore';fs.writeFileSync(tmp,source,{flag:'wx'});
  try{fs.renameSync(tmp,archive);}catch(e){fs.unlinkSync(tmp);throw e;}
  console.log('Restored original archive. Backup retained.');
 }
 try{run()}catch(e){console.error('STOP:',e.message);process.exitCode=1;}
+
 
 
